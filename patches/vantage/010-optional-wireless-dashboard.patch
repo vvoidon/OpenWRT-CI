@@ -1,0 +1,63 @@
+Keep the dashboard available without wireless queries or nl80211 on the wired RE-CS-08.
+
+--- a/luci-app-vantage/Makefile
++++ b/luci-app-vantage/Makefile
+@@ -27,8 +27,5 @@
+ # already, they are listed because the plugin needs them. It also imports
+ # rtnl (the bridges' hosts, the neighbours on a network without a bridge,
+-# the default routes) and nl80211: it reads the
+-# radios' channel survey (the noise floor) through nl80211 itself, because
+-# rpcd's iwinfo survey crashes rpcd on drivers other than nl80211's (#124).
+-# Wi-Fi images already have both, as wifi-scripts needs them.
++# the default routes). nl80211 is optional on wired images.
+ # Optional at runtime, degrade when absent: rpcd-mod-rrdns (reverse DNS
+ # names), umdns (mDNS names), hostapd ubus objects (WPS names, client
+@@ -36,5 +33,5 @@
+ # executable rpcd plugin /usr/libexec/rpcd/luci.vantage.ports runs
+ # /usr/sbin/ethtool -S on each DSA port, and nothing without it).
+-LUCI_DEPENDS:=+luci-base +rpcd +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode-mod-uci +ucode-mod-ubus +ucode-mod-fs +ucode-mod-rtnl +ucode-mod-nl80211
++LUCI_DEPENDS:=+luci-base +rpcd +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode-mod-uci +ucode-mod-ubus +ucode-mod-fs +ucode-mod-rtnl
+ LUCI_PKGARCH:=all
+ LUCI_MAINTAINER:=anothaDev <10740588+anothaDev@users.noreply.github.com>
+--- a/luci-app-vantage/root/usr/share/rpcd/ucode/luci.vantage
++++ b/luci-app-vantage/root/usr/share/rpcd/ucode/luci.vantage
+@@ -104,8 +104,16 @@
+ // with it. tests/plugin.test.js keeps the order.
+ import * as rtnl from 'rtnl';
+-import * as nl80211 from 'nl80211';
+ import { cursor } from 'uci';
+ import { connect } from 'ubus';
+ import { access, lsdir, readfile } from 'fs';
++
++let nl80211 = null;
++if (length(lsdir('/sys/class/ieee80211') ?? [])) {
++	try {
++		nl80211 = require('nl80211');
++	} catch (e) {
++		// The wired dashboard works without the wireless module.
++	}
++}
+ 
+ const CONFIG = 'vantage';
+@@ -1011,5 +1019,5 @@
+ 	let out = [];
+ 
+-	if (!cfg80211_dev(dev))
++	if (!nl80211 || !cfg80211_dev(dev))
+ 		return out;
+ 
+@@ -1068,5 +1076,5 @@
+ 	let out = {}, asked = {};
+ 
+-	if (!cfg80211_dev(dev) || type(macs) != 'array')
++	if (!nl80211 || !cfg80211_dev(dev) || type(macs) != 'array')
+ 		return out;
+ 
+@@ -1245,4 +1253,7 @@
+ 	wireless: {
+ 		call: function() {
++			if (!nl80211)
++				return {};
++
+ 			let reply = connect()?.call('network.wireless', 'status');
+ 			let out = {};

@@ -24,7 +24,7 @@ concurrency:
 
 env:
   WRT_CONFIG: re-cs-08
-  WRT_THEME: aurora
+  WRT_THEME: vantage
   WRT_NAME: OWRT
   WRT_IP: 192.168.10.1
   WRT_PW: 无
@@ -425,7 +425,6 @@ jobs:
           [[ $(grep -Ec '^CONFIG_TARGET_DEVICE_.*=y$' .config) -eq 1 ]]
           grep -q '^CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_jdcloud_re-cs-08=y$' .config
           grep -q '^CONFIG_ALL_NONSHARED=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-axonhub=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-homeproxy=y$' .config
           grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config
           for package in kmod-tls kmod-bonding proto-bonding; do

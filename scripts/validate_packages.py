@@ -32,7 +32,7 @@ def validate_config(root):
     requested = {}
     for name in ("re-cs-08", "packages"):
         requested.update(selections(PROJECT / "config" / f"{name}.config"))
-    requested.update({"luci": "y", "luci-theme-aurora": "y", "luci-app-aurora-config": "y"})
+    requested.update({"luci": "y", "luci-theme-vantage": "y", "luci-app-vantage": "y"})
     missing = sorted(name for name, value in requested.items()
                      if value == "y" and name not in excluded and configured.get(name) != "y")
     if missing:
@@ -46,7 +46,7 @@ def validate_config(root):
         abi = packages[name].get("ABI-Version", "")
         binary = name + ("-" if name[-1:].isdigit() and abi else "") + abi
         expected[name] = binary
-    if not expected or "luci-app-axonhub" not in expected or "luci-app-homeproxy" not in expected:
+    if not expected or "luci-app-vantage" not in expected or "luci-app-homeproxy" not in expected:
         raise ValueError("Incomplete binary-package metadata")
     (root / "expected-packages.json").write_text(json.dumps(expected, indent=2) + "\n")
     print(f"Validated package configuration; {len(expected)} binaries expected in firmware")

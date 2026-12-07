@@ -5,8 +5,12 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_DIR=$(dirname "$SCRIPT_DIR")
 
-# Board-only configuration; no kernel/driver source patches.
 [[ ${WRT_CONFIG:?} == re-cs-08 ]]
+for patch in "$PROJECT_DIR"/patches/re-cs-08/*.patch; do
+	git apply "$patch"
+done
+install -Dm644 "$PROJECT_DIR/patches/re-cs-08/kernel-6.18/999-warn-only-for-explicit-rdinit.patch" \
+	target/linux/qualcommbe/patches-6.18/999-warn-only-for-explicit-rdinit.patch
 KERNEL_CONFIG=target/linux/qualcommbe/ipq53xx/config-default
 test -f "$KERNEL_CONFIG"
 KERNEL_CONFIG_TMP=$(mktemp "${KERNEL_CONFIG}.XXXXXX")
@@ -28,7 +32,7 @@ sed -i "s/hostname='.*'/hostname='$WRT_NAME'/g" $CFG_FILE
 	echo "CONFIG_PACKAGE_luci=y"
 	echo "CONFIG_LUCI_LANG_zh_Hans=y"
 	echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y"
-	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y"
+	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME=y"
 } >> ./.config
 
 # 将 target 软件源替换为本项目 Pages，并添加匹配 ABI 的 kmods 源和补充源；保留官方用户态源。

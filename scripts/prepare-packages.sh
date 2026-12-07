@@ -25,8 +25,12 @@ UPDATE_PACKAGE() {
 }
 
 # These declarations also define the external source lock inputs.
-UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
-UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
+UPDATE_PACKAGE "vantage" "anothaDev/luci-theme-vantage" "main"
+vantage_patch="$SCRIPT_DIR/../patches/vantage/010-optional-wireless-dashboard.patch"
+if [[ ${REUSE_LOCKED_CHECKOUT:-false} != true ]] ||
+	! git -C package/luci-theme-vantage apply --reverse --check "$vantage_patch" 2>/dev/null; then
+	git -C package/luci-theme-vantage apply "$vantage_patch"
+fi
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "axonhub diskmanager gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra"
 UPDATE_PACKAGE "natmapt" "muink/openwrt-natmapt" "master"
 UPDATE_PACKAGE "stuntman" "muink/openwrt-stuntman" "master"

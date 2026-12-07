@@ -257,12 +257,12 @@ bash "$PROJECT/scripts/check-sources.sh"
     def test_clone_failure_stops_packages_before_removing_feeds(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            feed = root / "feeds/luci/luci-theme-aurora"
+            feed = root / "feeds/luci/luci-theme-vantage"
             feed.mkdir(parents=True)
             (feed / "Makefile").write_text("must remain")
             (root / "feeds/packages").mkdir(parents=True)
             (root / "state").write_text(
-                "eamonxg/luci-theme-aurora|master|package|" + "a" * 40 + "\n")
+                "anothaDev/luci-theme-vantage|main|package|" + "a" * 40 + "\n")
             script = """
 git() {
     case " $* " in
@@ -426,11 +426,11 @@ class ReleaseTests(unittest.TestCase):
     def test_missing_plugin_in_actual_firmware_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "expected").write_text(json.dumps({"luci-app-axonhub": "luci-app-axonhub"}))
+            (root / "expected").write_text(json.dumps({"luci-app-vantage": "luci-app-vantage"}))
             (root / "installed").write_text("P:libc\nV:1\n\n")
-            with self.assertRaisesRegex(ValueError, "luci-app-axonhub"):
+            with self.assertRaisesRegex(ValueError, "luci-app-vantage"):
                 validate_installed(root / "expected", root / "installed")
-            (root / "installed").write_text("P:luci-app-axonhub\nV:1\n\n")
+            (root / "installed").write_text("P:luci-app-vantage\nV:1\n\n")
             validate_installed(root / "expected", root / "installed")
 
     def test_preinstalled_dockerman_requires_its_requested_components_in_image(self):

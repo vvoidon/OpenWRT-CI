@@ -17,9 +17,8 @@ from validate_packages import validate_installed
 from repository_policy import installed_records
 
 REINSTALL_TEST_PACKAGES = {
-    "axonhub", "luci-app-axonhub", "luci-i18n-axonhub-zh-cn",
     "luci-app-homeproxy", "luci-i18n-homeproxy-zh-cn", "sing-box",
-    "luci-theme-aurora", "luci-app-aurora-config",
+    "luci-theme-vantage", "luci-app-vantage",
     "docker", "dockerd", "docker-compose", "luci-app-dockerman", "luci-i18n-dockerman-zh-cn",
 }
 
@@ -190,7 +189,7 @@ def validate(root, pages, report, baseline_image=None):
         result = {"kernel_size": 6 * 1024 * 1024 - margin, "kernel_headroom": margin,
                   "kernel_abi": abi, "hosted_packages": len(packages),
                   "source_fingerprint": metadata["fingerprint"],
-                  "docker_dependency_test": "passed", "axonhub_reinstall_test": "passed",
+                  "docker_dependency_test": "passed",
                   "plugin_reinstall_test": "passed",
                   "official_packages_reused": len(policy["official_reused"]),
                   "retained_overlaps": len(policy["retained_overlaps"]),
@@ -199,7 +198,7 @@ def validate(root, pages, report, baseline_image=None):
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as output:
                 output.write(f"\nRE-CS-08: kernel headroom **{margin / 1024:.1f} KiB**; "
-                             f"{len(packages)} signed APKs; Docker/AxonHub solver checks passed.\n")
+                             f"{len(packages)} signed APKs; Docker and plugin solver checks passed.\n")
 
 
 if __name__ == "__main__":

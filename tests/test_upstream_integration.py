@@ -98,12 +98,12 @@ sudo() {
                     path.write_text(content)
             reset_feed()
             (root / ".config").write_text("kernel and package selections\n")
-            env = dict(os.environ, WRT_THEME="aurora", WRT_IP="192.168.10.1",
+            env = dict(os.environ, WRT_THEME="vantage", WRT_IP="192.168.10.1",
                        WRT_MARK="vvoidon", WRT_DATE="baseline-date")
             command = [sys.executable, PROJECT / "scripts/configure_luci.py", root]
             subprocess.run(command, env=env, check=True)
             expected = {name: (root / name).read_text() for name in original}
-            self.assertIn("luci-theme-aurora", expected[next(iter(original))])
+            self.assertIn("luci-theme-vantage", expected[next(iter(original))])
             self.assertNotIn("attendedsysupgrade", expected[next(iter(original))])
             self.assertIn("192.168.10.1", expected[list(original)[1]])
             self.assertIn("vvoidon-baseline-date", expected[list(original)[2]])

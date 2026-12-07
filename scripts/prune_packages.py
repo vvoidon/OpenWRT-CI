@@ -36,8 +36,7 @@ def excluded_packages(metadata):
             # to dependencies of retained packages below.
             if package.get("Category") == "Kernel modules" and (
                 package.get("Submenu") in submenus
-                or name.startswith(("kmod-nfc", "kmod-usb-net-", "kmod-usb-serial-",
-                                    "kmod-usb-storage", "kmod-usb-hid", "kmod-usb-printer"))
+                or name.startswith(("kmod-nfc", "kmod-usb"))
             ):
                 excluded.add(name)
             package = {}
