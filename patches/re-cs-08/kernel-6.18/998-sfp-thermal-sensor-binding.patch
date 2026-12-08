@@ -1,0 +1,13 @@
+--- a/Documentation/devicetree/bindings/net/sff,sfp.yaml
++++ b/Documentation/devicetree/bindings/net/sff,sfp.yaml
+@@ -20,6 +20,10 @@
+     $ref: /schemas/types.yaml#/definitions/phandle
+     description:
+       phandle of an I2C bus controller for the SFP two wire serial
++
++  "#thermal-sensor-cells":
++    const: 0
++    description: Module temperature sensor exposed through diagnostics.
+ 
+   maximum-power-milliwatt:
+     minimum: 1000
