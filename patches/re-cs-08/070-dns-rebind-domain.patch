@@ -1,0 +1,10 @@
+--- a/package/network/services/dnsmasq/files/dhcp.conf
++++ b/package/network/services/dnsmasq/files/dhcp.conf
+@@ -6,6 +6,7 @@
+ 	option rebind_protection 1  # disable if upstream must serve RFC1918 addresses
+ 	option rebind_localhost 1  # enable for RBL checking and similar services
+ 	#list rebind_domain example.lan  # whitelist RFC1918 responses for domains
++	list rebind_domain 'cn.ntp.org.cn'
+ 	option local	'/lan/'
+ 	option domain	'lan'
+ 	option expandhosts	1
