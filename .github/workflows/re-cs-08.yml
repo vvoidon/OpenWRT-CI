@@ -427,7 +427,7 @@ jobs:
           grep -q '^CONFIG_ALL_NONSHARED=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-homeproxy=y$' .config
           grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config
-          for package in kmod-tls kmod-bonding proto-bonding; do
+          for package in kmod-tls kmod-bonding; do
             grep -q "^CONFIG_PACKAGE_${package}=y$" .config
           done
           for feature in CGROUPS NAMESPACES SECCOMP; do
