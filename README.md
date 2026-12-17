@@ -1,69 +1,36 @@
-# 高质量<免费>交流群
+# 京东云 RE-CS-08 固件
 
-[IPQ技术讨论群](https://qm.qq.com/q/v7nMhzB4oU)
+基于 [VIKINGYFY/OpenWRT-CI](https://github.com/VIKINGYFY/OpenWRT-CI)，使用 ImmortalWrt `owrt` 分支，提供 RE-CS-08 固件和配套 APK 软件源。
 
-# 高质量<付费>中转站
+[固件下载](https://github.com/vvoidon/OpenWRT-CI/releases) · [软件源](https://vvoidon.github.io/OpenWRT-CI/)
 
-[Krill-Code](https://www.krill-code.com/register?invite=959NHQCZGT)
+默认管理地址：`192.168.10.1`，默认无密码，首次登录后请设置密码。
 
-# 本地编译器
+## 使用
 
-https://github.com/VIKINGYFY/OWRT-Tools.git
+1. 配置 Actions Secret `APK_SIGNING_KEY`，内容为与 `config/public-key.pem` 匹配的 EC 私钥 PEM 文本。请勿提交私钥。
+2. 将仓库 Pages 的 Source 设置为 **GitHub Actions**。
+3. 在 **Actions → JDCloud RE-CS-08 → Run workflow** 启动构建。`force=true` 强制完整构建，`false` 按源码变化决定是否构建。
 
-# 自用修改版插件
+每天北京时间 04:00 自动检查更新，GitHub 调度可能延迟。用户态包符合条件时增量更新软件源，失败则回退完整构建。可选软件源包失败时跳过，固件必需包和发布检查仍须成功；跳过清单见 Release 附件 `package-failures.json`。
 
-https://github.com/VIKINGYFY/packages.git
+软件源更新不会自动更新设备上的包。软件源与固件仅保留最新版本，旧固件的软件包可用性不作保证，kmod 必须匹配内核 ABI。`build-baseline*` 仅供 CI 使用，不是刷机文件。
 
-# OpenWRT-CI
+## 工作流
 
-官方版：
+- [调度与增量构建](.github/workflows/re-cs-08.yml) 检查源码和构建输入。仅修改 README 或测试时仍会运行检查，上游无相关变更时跳过编译。手动强制构建不受影响。
+- [完整构建](.github/workflows/build-firmware.yml) 生成固件和增量基线。两种构建都使用临时密钥，固件只安装固定的发布公钥和上游公钥。
+- [签名与发布](.github/workflows/publish.yml) 在独立运行器上验证临时签名、换签并重建索引。包内容哈希、版本或依赖发生变化时停止发布。Pages 验证通过后，完整构建才会更新 Release。
 
-https://github.com/immortalwrt/immortalwrt.git
+`source-state.txt` 中的 `ci` 行记录 `config/`、`patches/`、`scripts/`、`.github/workflows/`、`.github/actions/` 和 `.gitattributes` 的 Git 树条目哈希。首次从旧格式迁移会完整构建一次。
 
-自用版：
+签名工具的版本和 SHA-256 固定在 `scripts/install-signing-tool.sh`。更换发布密钥时，须同步更新 Secret 和公钥并完整构建。旧固件不会自动信任新公钥。
 
-https://github.com/VIKINGYFY/immortalwrt.git
+## 配置
 
-# U-BOOT
+- `config/re-cs-08.config`：设备配置
+- `config/re-cs-08-kernel.config`：内核配置
+- `config/packages.config`：软件包选择
+- `config/external-packages.list`：外部插件来源
 
-高通版-沉心：
-
-https://github.com/chenxin527/uboot-qsdk12.5-build.git
-
-高通版-小猪：
-
-https://github.com/1980490718/u-boot-2016.git
-
-联发科-全新版：
-
-https://github.com/VIKINGYFY/UBOOT-CI/releases
-
-联发科-官方版：
-
-https://drive.wrt.moe/uboot/mediatek
-
-# 固件简要说明
-
-固件每天早上5点自动编译。
-
-固件信息里的时间为编译开始的时间，方便核对上游源码提交时间。
-
-MEDIATEK系列、QUALCOMMAX系列、ROCKCHIP系列、X86系列。
-
-# 目录简要说明
-
-workflows——自定义CI配置
-
-Scripts——自定义脚本
-
-Config——自定义配置
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=vikingyfy%2Fopenwrt-ci&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=vikingyfy/openwrt-ci&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=vikingyfy/openwrt-ci&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=vikingyfy/openwrt-ci&type=date&legend=top-left" />
- </picture>
-</a>
+本地检查：`python3 -B -m unittest discover -s tests -v`。构建日志和失败详情见 Actions 及其报告附件。
