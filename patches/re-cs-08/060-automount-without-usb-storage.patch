@@ -1,0 +1,26 @@
+diff --git a/package/emortal/automount/Makefile b/package/emortal/automount/Makefile
+--- a/package/emortal/automount/Makefile
++++ b/package/emortal/automount/Makefile
+@@ -7,11 +7,7 @@
+ PKG_FLAGS:=nonshared
+ PKG_VERSION:=20261220
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_LICENSE:=GPL-2.0-only
+-
+-PKG_CONFIG_DEPENDS:= \
+-	CONFIG_TARGET_ramips \
+-	CONFIG_USB_SUPPORT
+ 
+ include $(INCLUDE_DIR)/package.mk
+ 
+@@ -23,9 +19,6 @@
+   DEPENDS:= \
+     +block-mount \
+     +e2fsprogs \
+-    +USB_SUPPORT:kmod-usb-storage \
+-    +USB_SUPPORT:kmod-usb-storage-extras \
+-    +(!TARGET_ramips&&USB_SUPPORT):kmod-usb-storage-uas \
+     +kmod-fs-ext4 \
+     +kmod-fs-exfat \
+     +kmod-fs-ntfs \
