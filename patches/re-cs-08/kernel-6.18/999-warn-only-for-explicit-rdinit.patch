@@ -1,0 +1,20 @@
+Backport the Linux mainline rdinit warning behavior to Linux 6.18.
+
+--- a/init/main.c
++++ b/init/main.c
+@@ -165,2 +165,3 @@
+ static char *ramdisk_execute_command = "/init";
++static bool __initdata ramdisk_execute_command_set;
+ 
+@@ -586,2 +587,3 @@
+ 	ramdisk_execute_command = str;
++	ramdisk_execute_command_set = true;
+ 	/* See "auto" comment in init_setup */
+@@ -1566,4 +1568,5 @@
+ 	if (ramdisk_command_access != 0) {
+-		pr_warn("check access for rdinit=%s failed: %i, ignoring\n",
+-			ramdisk_execute_command, ramdisk_command_access);
++		if (ramdisk_execute_command_set)
++			pr_warn("check access for rdinit=%s failed: %i, ignoring\n",
++				ramdisk_execute_command, ramdisk_command_access);
+ 		ramdisk_execute_command = NULL;

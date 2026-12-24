@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 VIKINGYFY
+
+name: JDCloud RE-CS-08
+
+on:
+  schedule:
+    # 每天北京时间 04:00 检查；已选用户态包变化时尝试增量更新软件源，手动可强制完整构建。
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制完整构建并发布固件（关闭后按变更类型自动分流）'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: re-cs-08-firmware
+  cancel-in-progress: false
+
+env:
+  WRT_APK_REPO: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/snapshots
+
+jobs:
+  check:
+    name: Check RE-CS-08 source changes
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.source-check.outputs.should_build }}
+      fingerprint: ${{ steps.source-check.outputs.fingerprint }}
+      reason: ${{ steps.source-check.outputs.reason }}
+      build_mode: ${{ steps.source-check.outputs.build_mode }}
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test build automation
+        run: python3 -B -m unittest discover -s tests -v
+
+      - name: Download previous successful source state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/scripts/download-source-state.sh"
+
+      - name: Check tracked source revisions
+        id: source-check
+        env:
+          FORCE_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+          PREVIOUS_SOURCE_STATE: ${{ runner.temp }}/previous-state/source-state.txt
+          SOURCE_STATE_FILE: ${{ runner.temp }}/current-state/source-state.txt
+        run: |
+          ./scripts/check-sources.sh
+          printf '%s\n' "$BASELINE_TAG" > "$RUNNER_TEMP/current-state/baseline-tag.txt"
+
+      - name: Show decision
+        env:
+          BUILD_DECISION: ${{ steps.source-check.outputs.should_build }}
+          BUILD_REASON: ${{ steps.source-check.outputs.reason }}
+          BUILD_MODE: ${{ steps.source-check.outputs.build_mode }}
+          SOURCE_FINGERPRINT: ${{ steps.source-check.outputs.fingerprint }}
+        run: |
+          echo "Build: $BUILD_DECISION"
+          echo "Mode: $BUILD_MODE"
+          echo "Reason: $BUILD_REASON"
+          echo "Fingerprint: $SOURCE_FINGERPRINT"
+
+      - name: Upload source state
+        if: steps.source-check.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: re-cs-08-source-state
+          path: ${{ runner.temp }}/current-state/
+          if-no-files-found: error
+          retention-days: 1
+
+  incremental:
+    name: Rebuild affected APKs without firmware images
+    continue-on-error: true
+    needs: check
+    if: needs.check.outputs.build_mode == 'repository'
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+    env:
+      SOURCE_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
+      SOURCE_STATE_FILE: ${{ github.workspace }}/build-state/source-state.txt
+      WRT_TARGET: qualcommbe
+      WRT_SUBTARGET: ipq53xx
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Plan build resources
+        run: python3 -B ./scripts/build_resources.py env >> "$GITHUB_ENV"
+      - name: Monitor runner health
+        run: |
+          mkdir -p build-reports
+          nohup bash ./scripts/monitor-runner.sh > ./build-reports/runner-health.log 2>&1 < /dev/null &
+      - uses: actions/download-artifact@v8
+        with:
+          name: re-cs-08-source-state
+          path: ./build-state
+      - name: Restore immutable build baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo -E bash ./scripts/install-build-dependencies.sh
+          tag=$(<./build-state/baseline-tag.txt)
+          test -n "$tag"
+          mkdir baseline-downloads
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'build-baseline*' --dir baseline-downloads
+          # The build tree and its sibling baseline/scratch directories need the same writable parent.
+          sudo mkdir -p /mnt/openwrt-ci
+          sudo chown "$USER:$(id -gn)" /mnt/openwrt-ci
+          mkdir -p /mnt/openwrt-ci/build_wrt
+          python3 ./scripts/incremental_build.py restore /mnt/openwrt-ci/build_wrt ./baseline-downloads
+          ln -s /mnt/openwrt-ci/build_wrt ./wrt
+      - name: Prepare temporary APK build keys
+        run: bash scripts/prepare-build-keys.sh ./wrt
+
+      - name: Refresh only changed userspace inputs
+        run: |
+          set -euo pipefail
+          python3 ./scripts/incremental_build.py refresh ./wrt ./baseline-downloads --state "$SOURCE_STATE_FILE"
+          cd ./wrt
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
+          REUSE_LOCKED_CHECKOUT=true "$GITHUB_WORKSPACE/scripts/prepare-packages.sh"
+          "$GITHUB_WORKSPACE/scripts/patch-packages.sh"
+          python3 "$GITHUB_WORKSPACE/scripts/configure_luci.py" . --reuse
+          bash "$GITHUB_WORKSPACE/scripts/prepare-i2c-tools.sh"
+          python3 "$GITHUB_WORKSPACE/scripts/prepare_host_tools.py" . --reuse
+          python3 "$GITHUB_WORKSPACE/scripts/source_inputs.py" verify --state "$SOURCE_STATE_FILE"
+          make defconfig
+          python3 "$GITHUB_WORKSPACE/scripts/prune_packages.py"
+          make defconfig
+          python3 "$GITHUB_WORKSPACE/scripts/prune_packages.py" --check
+          python3 "$GITHUB_WORKSPACE/scripts/validate_packages.py" config
+      - name: Compile affected packages and reverse dependencies only
+        run: |
+          mkdir -p build-reports
+          python3 ./scripts/incremental_build.py compile ./wrt ./baseline-downloads
+      - name: Collect incremental build reports
+        if: always()
+        continue-on-error: true
+        working-directory: ./wrt
+        run: bash "$GITHUB_WORKSPACE/scripts/collect-build-reports.sh"
+      - name: Upload incremental build reports
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: incremental-build-reports-${{ github.run_attempt }}
+          path: ./build-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Build and validate the merged APK repositories
+        run: |
+          set -euo pipefail
+          cd ./wrt
+          python3 "$GITHUB_WORKSPACE/scripts/source_inputs.py" footprint \
+            --state "$SOURCE_STATE_FILE" --output "$GITHUB_WORKSPACE/build-state/source-coverage.json"
+          cd ..
+          ./scripts/build-repositories.sh ./wrt ./wrt/pages
+          image=$(find ./wrt/bin/targets -name '*re-cs-08*sysupgrade.bin' -type f)
+          python3 ./scripts/validate_release.py ./wrt ./wrt/pages \
+            --baseline-image "$image" --report ./build-state/repository-validation.json
+          tag=$(<./build-state/baseline-tag.txt)
+          coverage=$(sha256sum ./build-state/source-coverage.json | awk '{print $1}')
+          jq --arg tag "$tag" --arg hash "$coverage" \
+            '. + {baseline_tag: $tag, publication_mode: "repository", source_coverage_sha256: $hash}' \
+            ./wrt/pages/repositories.json > ./wrt/pages/repositories.json.tmp
+          mv ./wrt/pages/repositories.json.tmp ./wrt/pages/repositories.json
+          cp ./build-state/source-state.txt ./build-state/source-coverage.json ./wrt/pages/
+          mkdir -p ./incremental-release/assets
+          cp ./wrt/pages/repository-policy.json \
+            ./build-state/repository-validation.json ./baseline-downloads/incremental-plan.json ./incremental-release/assets/
+      - name: Stage validated repositories for signing
+        uses: actions/upload-artifact@v7
+        with:
+          name: incremental-repositories
+          path: |
+            ./wrt/pages
+            ./wrt/build-keys
+          compression-level: 0
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: re-cs-08-incremental-release
+          path: ./incremental-release
+          retention-days: 3
+      - name: Mark incremental publication ready
+        id: ready
+        run: |
+          echo 'Repository-only update: firmware images were not rebuilt.' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"Affected sources: " + (.affected_sources | join(", "))' \
+            ./baseline-downloads/incremental-plan.json >> "$GITHUB_STEP_SUMMARY"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build firmware and APK repositories
+    needs: [check, incremental]
+    if: always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.should_build == 'true' && needs.incremental.outputs.ready != 'true'
+    uses: ./.github/workflows/build-firmware.yml
+    with:
+      fingerprint: ${{ needs.check.outputs.fingerprint }}
+      fallback: ${{ needs.check.outputs.build_mode == 'repository' }}
+
+  publish:
+    needs: [check, incremental, build]
+    if: always() && !cancelled() && needs.check.outputs.should_build == 'true' && (needs.build.result == 'success' || needs.incremental.outputs.ready == 'true')
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      incremental: ${{ needs.incremental.outputs.ready == 'true' }}
+    secrets:
+      APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}

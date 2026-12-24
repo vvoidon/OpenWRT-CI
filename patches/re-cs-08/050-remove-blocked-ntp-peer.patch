@@ -1,0 +1,10 @@
+--- a/package/base-files/files/bin/config_generate
++++ b/package/base-files/files/bin/config_generate
+@@ -332,7 +332,6 @@
+ 		add_list system.ntp.server='ntp.tencent.com'
+ 		add_list system.ntp.server='ntp.aliyun.com'
+ 		add_list system.ntp.server='ntp.ntsc.ac.cn'
+-		add_list system.ntp.server='cn.ntp.org.cn'
+ 	EOF
+ 
+ 	if json_is_a system object; then
