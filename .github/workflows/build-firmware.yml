@@ -1,0 +1,275 @@
+name: Build RE-CS-08 firmware
+
+on:
+  workflow_call:
+    inputs:
+      fingerprint:
+        type: string
+        required: true
+      fallback:
+        type: boolean
+        required: true
+
+env:
+  WRT_CONFIG: re-cs-08
+  WRT_THEME: vantage
+  WRT_NAME: OWRT
+  WRT_IP: 192.168.10.1
+  WRT_PW: 无
+  WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+  WRT_BRANCH: owrt
+  WRT_SOURCE: VIKINGYFY/immortalwrt
+  WRT_APK_REPO: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/snapshots
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SOURCE_FINGERPRINT: ${{ inputs.fingerprint }}
+      SOURCE_STATE_FILE: ${{ github.workspace }}/build-state/source-state.txt
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Plan build resources
+        run: python3 -B ./scripts/build_resources.py env >> "$GITHUB_ENV"
+
+      - name: Monitor runner health
+        run: |
+          mkdir -p build-reports
+          nohup bash ./scripts/monitor-runner.sh > ./build-reports/runner-health.log 2>&1 < /dev/null &
+
+      - name: Explain full-build fallback
+        if: inputs.fallback
+        run: echo '::warning::Incremental baseline, build or compatibility check failed; falling back to a full firmware build.'
+
+      - name: Download source state
+        uses: actions/download-artifact@v8
+        with:
+          name: re-cs-08-source-state
+          path: ./build-state
+
+      - name: Initialize build environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          sudo -E bash ./scripts/install-build-dependencies.sh
+          sudo timedatectl set-timezone Asia/Shanghai
+          # The build tree and its sibling baseline/scratch directories need the same writable parent.
+          sudo mkdir -p /mnt/openwrt-ci
+          sudo chown "$USER:$(id -gn)" /mnt/openwrt-ci
+          mkdir -p /mnt/openwrt-ci/build_wrt
+          ln -s /mnt/openwrt-ci/build_wrt "$GITHUB_WORKSPACE/wrt"
+
+      - name: Initialize build values
+        run: |
+          set -euo pipefail
+          WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?==y)' "./config/$WRT_CONFIG.config")
+          WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?==y)" "./config/$WRT_CONFIG.config")
+          WRT_HASH=$(awk -F'|' '$1 == "VIKINGYFY/immortalwrt" && $2 == "owrt" { print $4; exit }' ./build-state/source-state.txt)
+          [[ "$WRT_HASH" =~ ^[0-9a-f]{40}$ ]]
+
+          WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
+          WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
+          WRT_CACHE_TARGET="$WRT_TARGET-$WRT_SUBTARGET"
+          WRT_CACHE_PREFIX="wrt-v4-ubuntu24.04-${{ runner.arch }}-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_CACHE_TARGET"
+
+          {
+            echo "WRT_INFO=${WRT_SOURCE%%/*}"
+            echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
+            echo "WRT_DATE=$(date +'%y.%m.%d-%H.%M.%S')"
+            echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
+            echo "WRT_CCACHE_KEY=$WRT_CACHE_PREFIX-ccache-$SOURCE_FINGERPRINT"
+            echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
+            echo "WRT_SUBTARGET=$WRT_SUBTARGET"
+            echo "WRT_TARGET=$WRT_TARGET"
+            echo "WRT_HASH=$WRT_HASH"
+          } >> "$GITHUB_ENV"
+
+      - name: Clone firmware source at checked revision
+        run: |
+          set -euo pipefail
+          source ./scripts/common.sh
+          git -C ./wrt init
+          git -C ./wrt remote add origin "$WRT_REPO"
+          retry git -C ./wrt fetch --no-tags --depth=1 origin "$WRT_HASH"
+          git -C ./wrt checkout --detach FETCH_HEAD
+
+          PROJECT_MIRRORS_FILE="./wrt/scripts/projectsmirrors.json"
+          if [[ -f "$PROJECT_MIRRORS_FILE" ]]; then
+            jq -e --tab 'del(.[][] | select(test(".cn/|tencent|aliyun")))' \
+              "$PROJECT_MIRRORS_FILE" > "$PROJECT_MIRRORS_FILE.tmp"
+            mv -- "$PROJECT_MIRRORS_FILE.tmp" "$PROJECT_MIRRORS_FILE"
+          fi
+
+      - name: Prepare temporary APK build keys
+        run: bash scripts/prepare-build-keys.sh ./wrt
+
+      - name: Calculate native-tool cache key
+        run: |
+          identity=$(python3 ./scripts/prepare_host_tools.py ./wrt --identity)
+          key=$(HOST_TOOLS_IDENTITY="$identity" python3 ./scripts/source_inputs.py cache-key --root ./wrt --state "$SOURCE_STATE_FILE")
+          echo "WRT_TOOLS_KEY=$WRT_CACHE_PREFIX-tools-$key" >> "$GITHUB_ENV"
+
+      - name: Restore native tools
+        id: tools-cache
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ env.WRT_TOOLS_KEY }}
+          path: |
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+            ./wrt/host-toolchains
+
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ env.WRT_CCACHE_KEY }}
+          restore-keys: ${{ env.WRT_CACHE_PREFIX }}-ccache-
+          path: ./wrt/.ccache
+
+      - name: Prepare restored cache
+        if: steps.tools-cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          find ./wrt/staging_dir -type d -name stamp -not -path '*target*' | while read -r directory; do
+            find "$directory" -type f -exec touch {} +
+          done
+          mkdir -p ./wrt/tmp
+          echo 1 > ./wrt/tmp/.build
+
+      - name: Update enabled feeds
+        working-directory: ./wrt
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/common.sh"
+          python3 "$GITHUB_WORKSPACE/scripts/source_inputs.py" pin-feeds --state "$SOURCE_STATE_FILE"
+          retry ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Install selected external packages
+        working-directory: ./wrt
+        run: |
+          set -euo pipefail
+          "$GITHUB_WORKSPACE/scripts/prepare-packages.sh"
+          python3 "$GITHUB_WORKSPACE/scripts/source_inputs.py" verify --state "$SOURCE_STATE_FILE"
+          "$GITHUB_WORKSPACE/scripts/patch-packages.sh"
+          bash "$GITHUB_WORKSPACE/scripts/prepare-i2c-tools.sh"
+
+      - name: Configure RE-CS-08
+        working-directory: ./wrt
+        run: bash "$GITHUB_WORKSPACE/scripts/prepare-firmware.sh"
+
+      - name: Download packages
+        working-directory: ./wrt
+        run: make download -j"$BUILD_JOBS" IGNORE_ERRORS=m BUILD_LOG=1 BUILD_LOG_DIR="$PWD/logs"
+
+      - name: Compile firmware and repositories
+        working-directory: ./wrt
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/build-reports"
+          python3 "$GITHUB_WORKSPACE/scripts/build_resources.py" run -- \
+            make -j"$BUILD_JOBS" IGNORE_ERRORS=m BUILD_LOG=1 BUILD_LOG_DIR="$PWD/logs" \
+              BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || \
+          python3 "$GITHUB_WORKSPACE/scripts/build_resources.py" run -- \
+            make -j1 V=s IGNORE_ERRORS=m BUILD_LOG=1 BUILD_LOG_DIR="$PWD/logs" \
+              BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv"
+      - name: Collect full build reports
+        if: always()
+        continue-on-error: true
+        working-directory: ./wrt
+        run: bash "$GITHUB_WORKSPACE/scripts/collect-build-reports.sh"
+      - name: Upload full build reports
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: full-build-reports-${{ github.run_attempt }}
+          path: ./build-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save native tools
+        if: success() && steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ env.WRT_TOOLS_KEY }}
+          path: |
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+            ./wrt/host-toolchains
+
+      - name: Save compiler cache
+        if: success() && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ env.WRT_CCACHE_KEY }}
+          path: ./wrt/.ccache
+
+      - name: Validate full firmware publication
+        id: publish-mode
+        run: |
+          set -euo pipefail
+          mode=firmware
+          ./scripts/build-repositories.sh ./wrt ./wrt/pages
+          python3 ./scripts/validate_release.py ./wrt ./wrt/pages \
+            --report ./build-state/release-validation.json
+          echo "build_mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Publication mode: $mode" >> "$GITHUB_STEP_SUMMARY"
+          tag="RE-CS-08-$WRT_DATE"
+          coverage_hash=$(sha256sum ./build-state/source-coverage.json | awk '{print $1}')
+          jq --arg tag "$tag" --arg mode "$mode" --arg coverage "$coverage_hash" \
+            '. + {baseline_tag: $tag, publication_mode: $mode, source_coverage_sha256: $coverage}' ./wrt/pages/repositories.json \
+            > ./wrt/pages/repositories.json.tmp
+          mv ./wrt/pages/repositories.json.tmp ./wrt/pages/repositories.json
+          cp ./build-state/source-state.txt ./build-state/source-coverage.json ./wrt/pages/
+
+      - name: Save persistent incremental build baseline
+        id: build-baseline
+        continue-on-error: true
+        run: |
+          python3 ./scripts/build_resources.py run -- \
+            python3 ./scripts/incremental_build.py save /mnt/openwrt-ci/build_wrt /mnt/openwrt-ci/build-baseline \
+            --state ./build-state/source-state.txt --coverage ./build-state/source-coverage.json
+
+      - name: Package firmware release
+        if: steps.publish-mode.outputs.build_mode == 'firmware'
+        working-directory: ./wrt
+        env:
+          BUILD_BASELINE_READY: ${{ steps.build-baseline.outcome == 'success' }}
+        run: bash "$GITHUB_WORKSPACE/scripts/package-firmware.sh"
+
+      - name: Show machine and output information
+        working-directory: ./wrt
+        run: |
+          lscpu | grep -E 'name|Core|Thread' || true
+          df -h
+          du -h --max-depth=1 ./pages ./release
+
+      - name: Upload publication metadata and optional firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: re-cs-08-firmware-release
+          path: ./wrt/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Stage validated repositories for signing
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-repositories
+          path: |
+            ./wrt/pages
+            ./wrt/build-keys
+          compression-level: 0
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1

@@ -1,0 +1,21 @@
+--- a/target/linux/qualcommbe/dts/ipq5322-re-cs-08.dts
++++ b/target/linux/qualcommbe/dts/ipq5322-re-cs-08.dts
+@@ -12,6 +12,10 @@
+ 	compatible = "jdcloud,re-cs-08", "qcom,ipq5332";
+ 
+ 	thermal-zones {
++		sfp-thermal {
++			thermal-sensors = <&sfp0>;
++		};
++
+ 		cpu-top-thermal {
+ 			polling-delay-passive = <100>;
+ 
+@@ -101,6 +105,7 @@
+ 	/* QWRT identifies GPIO45 as RX_LOS and GPIO34 as TX_DISABLE. */
+ 	sfp0: sfp-0 {
+ 		compatible = "sff,sfp";
++		#thermal-sensor-cells = <0>;
+ 		i2c-bus = <&blsp1_i2c1>;
+ 		pinctrl-0 = <&sfp_pins>;
+ 		pinctrl-names = "default";

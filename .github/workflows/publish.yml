@@ -1,0 +1,138 @@
+name: Sign and publish RE-CS-08 repositories
+
+on:
+  workflow_call:
+    inputs:
+      incremental:
+        type: boolean
+        required: true
+    secrets:
+      APK_SIGNING_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pinned APK signing tool
+        run: bash scripts/install-signing-tool.sh
+      - name: Test APK signing with disposable keys
+        run: APK_STATIC="$RUNNER_TEMP/sbin/apk.static" python3 -B -m unittest discover -s tests -p test_publication.py -k SigningTests
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.incremental && 'incremental-repositories' || 'firmware-repositories' }}
+          path: ./staging
+      - name: Sign and verify packages and rebuilt indices
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: python3 -B scripts/sign_repositories.py "$RUNNER_TEMP/sbin/apk.static" ./staging
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-metadata
+          path: ./staging/pages/repositories.json
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: ./staging/pages
+          include-hidden-files: true
+          retention-days: 1
+
+  deploy:
+    name: Deploy APK repositories
+    needs: sign
+    env:
+      WRT_APK_REPO: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/snapshots
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout verification scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download validation metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-metadata
+          path: ./release/assets
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6.0.0
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1
+
+      - name: Verify deployed repositories before releasing firmware
+        run: |
+          python3 ./scripts/verify_published.py ./release/assets/repositories.json \
+            "${WRT_APK_REPO%/snapshots}"
+
+  release:
+    name: Publish firmware release
+    needs: deploy
+    if: inputs.incremental == false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware release artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: re-cs-08-firmware-release
+          path: ./release
+
+      - name: Download signed repository metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-metadata
+          path: ./signed
+
+      - name: Finalize firmware checksums
+        working-directory: ./release/assets
+        run: |
+          set -euo pipefail
+          cp ../../signed/repositories.json .
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' |
+            LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
+
+      - name: Read release tag
+        run: echo "RELEASE_TAG=$(<./release/tag.txt)" >> "$GITHUB_ENV"
+
+      - name: Publish firmware
+        uses: softprops/action-gh-release@v3.0.3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.RELEASE_TAG }}
+          body_path: ./release/body.md
+          files: ./release/assets/*
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Keep only the latest firmware release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Only remove old downloads after the new release is published.
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and (.tag_name | startswith("RE-CS-08-"))) | .tag_name' > "$RUNNER_TEMP/release-tags.txt"
+          while IFS= read -r tag; do
+            [[ "$tag" == "$RELEASE_TAG" ]] && continue
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          done < "$RUNNER_TEMP/release-tags.txt"
