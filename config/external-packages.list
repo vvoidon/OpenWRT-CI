@@ -1,0 +1,7 @@
+# name|GitHub repository|branch|optional feed aliases
+vantage|anothaDev/luci-theme-vantage|main
+viking|VIKINGYFY/packages|main|axonhub diskmanager gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra
+natmapt|muink/openwrt-natmapt|master
+stuntman|muink/openwrt-stuntman|master
+luci-app-natmapt|muink/luci-app-natmapt|master
+zte-mesh|cnleen9/luci-app-zte-mesh|main

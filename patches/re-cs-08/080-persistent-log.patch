@@ -1,0 +1,44 @@
+--- a/package/base-files/files/bin/config_generate
++++ b/package/base-files/files/bin/config_generate
+@@ -322,7 +322,9 @@
+ 		set system.@system[-1].timezone='CST-8'
+ 		set system.@system[-1].zonename='Asia/Shanghai'
+ 		set system.@system[-1].ttylogin='0'
+-		set system.@system[-1].log_size='128'
++		set system.@system[-1].log_size='4096'
++		set system.@system[-1].log_buffer_size='256'
++		set system.@system[-1].log_file='/log/messages'
+ 		set system.@system[-1].urandom_seed='0'
+ 
+ 		delete system.ntp
+--- a/package/system/fstools/files/fstab.default
++++ b/package/system/fstools/files/fstab.default
+@@ -1,2 +1,14 @@
+-[ ! -f /etc/config/fstab ] && ( block detect > /etc/config/fstab )
++if [ ! -f /etc/config/fstab ]; then
++	# Replace the disabled detection entry for the dedicated log partition.
++	block detect | awk '
++		BEGIN { RS = ""; ORS = "\n\n" }
++		! /[[:space:]]target[[:space:]]+\047\/mnt\/mmcblk0p25\047/ { print }
++	' > /etc/config/fstab
++	cat >> /etc/config/fstab <<-EOF
++		config mount 're_cs_08_log'
++			option device '/dev/mmcblk0p25'
++			option target '/log'
++			option enabled '1'
++	EOF
++fi
+ exit 0
+--- a/package/system/ubox/files/log.init
++++ b/package/system/ubox/files/log.init
+@@ -51,6 +51,10 @@
+ 		return 1
+ 	}
+ 	[ -z "${log_file}" ] && return
++	# Keep the board log on its dedicated partition, including after service reloads.
++	if [ "${log_file}" = /log/messages ] && ! grep -q "^[^ ]* /log ext4 " /proc/mounts; then
++		return 0
++	fi
+ 
+ 	local mountpoint="$(procd_get_mountpoints "${log_file}")"
+ 
