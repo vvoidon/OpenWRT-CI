@@ -15,13 +15,6 @@ update_package() {
 
 	# Leave the feed copy in place until its replacement is fetched successfully.
 	checkout_locked "$repo" "$branch" package "$directory"
-	# cnleen9/luci-app-zte-mesh keeps its OpenWrt package definitions under
-	# openwrt/. Flatten that directory so the build system discovers both
-	# zte-mesh and luci-app-zte-mesh as normal package directories.
-	if [[ -d $directory/openwrt ]]; then
-		cp -a "$directory/openwrt/." "$directory/"
-		rm -rf "$directory/openwrt"
-	fi
 	for name in "${names[@]}"; do
 		while IFS= read -r -d '' match; do
 			rm -rf -- "$match"
